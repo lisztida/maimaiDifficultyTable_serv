@@ -64,6 +64,23 @@ def determine_type(version_index: int, title: str):
     return ("DX" if version_index >= 13 else "Standard"), title
 
 
+def normalize_lv(lv):
+    """把定数统一成小数：'N+' -> N.7，'N' -> N.0，'14.5' -> 14.5。"""
+    if not lv:
+        return None
+    lv = lv.strip()
+    m = re.match(r"^(\d+)\+$", lv)
+    if m:
+        return float(m.group(1)) + 0.7
+    m = re.match(r"^(\d+)$", lv)
+    if m:
+        return float(m.group(1))
+    try:
+        return float(lv)
+    except ValueError:
+        return None
+
+
 def main():
     os.makedirs(DATA_DIR, exist_ok=True)
 
@@ -107,6 +124,15 @@ def main():
 
                 type_name, title = determine_type(version_index, d["title"] or "")
 
+                lv5 = normalize_lv(d["lv5"]) if d["lv5"] is not None else None
+                lv6 = normalize_lv(d["lv6"]) if d["lv6"] is not None else None
+
+                # 只保留定数 >= 14 的谱面
+                keep5 = lv5 is not None and lv5 >= 14.0
+                keep6 = lv6 is not None and lv6 >= 14.0
+                if not keep5 and not keep6:
+                    continue
+
                 # 封面存入 covers 表（同一首歌 Master/Re:Master 共用一张）
                 bg_path = f"/covers/{d['shortid']}.png"
                 bg_entry = folder + "bg.png"
@@ -121,17 +147,17 @@ def main():
                     except Exception as exc:
                         print(f"  [error] cover {d['shortid']}: {exc}")
 
-                if d["lv5"] is not None:
+                if keep5:
                     records.append((
                         f"{d['shortid']}_5", d["shortid"], "Master", type_name, title,
                         d["artist"] or "", d["wholebpm"] or "", bg_path,
-                        d["lv5"], d["des5"] or "", version,
+                        f"{lv5:.1f}", d["des5"] or "", version,
                     ))
-                if d["lv6"] is not None:
+                if keep6:
                     records.append((
                         f"{d['shortid']}_6", d["shortid"], "Re:Master", type_name, title,
                         d["artist"] or "", d["wholebpm"] or "", bg_path,
-                        d["lv6"], d["des6"] or "", version,
+                        f"{lv6:.1f}", d["des6"] or "", version,
                     ))
 
     conn.executemany(
