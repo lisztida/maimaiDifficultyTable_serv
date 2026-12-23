@@ -1,0 +1,13 @@
+{
+  "name": "maimai-difficulty-serv",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "歌曲数据后端（Bun + SQLite 单文件数据库，前端只读）",
+  "scripts": {
+    "dev": "bun --watch server.ts",
+    "start": "bun server.ts",
+    "seed": "bun seed.ts",
+    "import": "python import.py"
+  }
+}

@@ -1,0 +1,59 @@
+// SQLite 单文件数据库：存储歌曲数据（前端只读，不写入）。
+// 数据库文件：data/songs.db（SQLite 单文件，无需独立数据库服务）
+
+import { Database } from "bun:sqlite";
+import { mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+export interface Song {
+  id: string;
+  shortId: string;
+  dif: string;
+  type: string;
+  title: string;
+  artist: string;
+  wholebpm: string;
+  bg: string;
+  lv: string;
+  des: string;
+  version: string;
+}
+
+const DATA_DIR = join(import.meta.dir, "data");
+const DB_PATH = join(DATA_DIR, "songs.db");
+const SCHEMA_PATH = join(import.meta.dir, "schema.sql");
+
+mkdirSync(DATA_DIR, { recursive: true });
+
+export const db = new Database(DB_PATH, { create: true });
+db.run(readFileSync(SCHEMA_PATH, "utf-8"));
+
+const listStmt = db.query("SELECT * FROM songs ORDER BY shortId");
+const getStmt = db.query("SELECT * FROM songs WHERE id = ?");
+const countStmt = db.query("SELECT COUNT(*) AS c FROM songs");
+
+export function listSongs(): Song[] {
+  return listStmt.all() as Song[];
+}
+
+export function listSongsPaged(offset: number, limit: number): Song[] {
+  return db
+    .query("SELECT * FROM songs ORDER BY shortId LIMIT ? OFFSET ?")
+    .all(limit, offset) as Song[];
+}
+
+export function getSong(id: string): Song | undefined {
+  return getStmt.get(id) as Song | undefined;
+}
+
+export function countSongs(): number {
+  const row = countStmt.get() as { c: number };
+  return row.c;
+}
+
+const getCoverStmt = db.query("SELECT data FROM covers WHERE shortId = ?");
+
+export function getCover(shortId: string): Uint8Array | null {
+  const row = getCoverStmt.get(shortId) as { data: Uint8Array } | undefined;
+  return row ? row.data : null;
+}
