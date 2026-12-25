@@ -25,7 +25,9 @@ MARGIN_BOTTOM = 56
 INNER_X = 40
 TITLE_H = 170       # 标题区高度（有标题时）
 DESC_H = 220        # 说明区高度（有说明时）
-LABEL_COL_W = 340   # 左侧等级标签列宽
+LABEL_COL_W = 170   # 左侧等级标签列宽（标签与封面保持约 50px 间距）
+TABLE_LEFT = 120    # 难度表左边缘（更贴近左侧面板边界）
+TABLE_RIGHT = 2290  # 难度表右边缘（右侧留出更多空白）
 TEXT_COLOR = (82, 30, 76)
 REMASTER_BORDER = (220, 188, 247)  # #dcbcf7
 
@@ -42,8 +44,19 @@ DESC_P2 = [
 ]
 
 
-def is_valid_label(label: str) -> bool:
+def is_standard_label(label: str) -> bool:
+    """标准难度：15、14.9、14+ 这类。"""
     return bool(re.fullmatch(r"\d+(\.\d+)?\+?", (label or "").strip()))
+
+
+def is_personal_label(label: str) -> bool:
+    """个人差难度：1-2、1 - 2、13+ - 0 这类区间标签。"""
+    return bool(re.fullmatch(r"\d+\+?\s*[-－—~～]\s*\d+\+?", (label or "").strip()))
+
+
+def has_big_number(label: str) -> bool:
+    """标签里出现大于 10 的数（如 13+ - 0），这类等级视为最简单的等级。"""
+    return any(float(n) > 10 for n in re.findall(r"\d+(?:\.\d+)?", label or ""))
 
 
 def find_font(size: int, cjk: bool = False):
@@ -70,12 +83,16 @@ def find_font(size: int, cjk: bool = False):
 
 
 def resolve(tiers):
-    """返回 [{label, covers:[{data, lv, dif}]}]，过滤非法等级与无封面歌曲。"""
+    """返回 [{label, covers:[{data, lv, dif}], kind}]，kind 为 standard / personal。"""
     conn = sqlite3.connect(DB_PATH)
     out = []
     for tier in tiers:
         label = (tier.get("label") or "").strip()
-        if not is_valid_label(label):
+        if is_standard_label(label):
+            kind = "standard"
+        elif is_personal_label(label):
+            kind = "personal"
+        else:
             continue
         covers = []
         for sid in tier.get("images", []):
@@ -88,7 +105,7 @@ def resolve(tiers):
                 continue
             covers.append({"data": blob[0], "lv": lv, "dif": dif})
         if covers:
-            out.append({"label": label, "covers": covers})
+            out.append({"label": label, "covers": covers, "kind": kind})
     conn.close()
     return out
 
@@ -136,6 +153,78 @@ def fit_layout(counts, W_mid, H_mid):
     return S, g, tier_gap, per_row, cell_h, lv_h
 
 
+def personal_layout(groups, x_left, x_right, y_top, S, flip_rows=False):
+    """个人差难度的流式布局：每组 = 若干封面 + 标签，组间留出间距。
+    每行水平居中；flip_rows=True 时把行序上下翻转（最低难度在左下，最高在右上）。
+    返回 (height, rows, placements, info)。"""
+    g = max(8, S // 10)
+    lv_h = max(18, int(S * 0.32))
+    cell_h = S + lv_h
+    label_font = find_font(max(30, int(S * 0.52)))
+    lv_font = find_font(max(14, int(S * 0.22)))
+    label_gap = max(16, S // 3)
+    group_gap = max(30, int(S * 0.62))
+
+    placements = []  # (kind, x, y, payload, width)
+    x = x_left
+    y = y_top
+    rows = 1
+    line_w = x_right - x_left
+
+    for grp in groups:
+        covers = grp["covers"]
+        n = len(covers)
+        lw = int(label_font.getlength(grp["label"]))
+        group_w = n * (S + g) - g + label_gap + lw
+
+        # 整组换行（组宽能放进一行时），保证一组封面和它的标签在同一行
+        if x > x_left and group_w <= line_w and x + group_w > x_right:
+            x = x_left
+            y += cell_h + g
+            rows += 1
+
+        for ci, cover in enumerate(covers):
+            if ci > 0 and x + S > x_right:
+                x = x_left
+                y += cell_h + g
+                rows += 1
+            placements.append(("cover", x, y, cover, S))
+            x += S + (g if ci < n - 1 else 0)
+
+        x += label_gap
+        if x > x_left and x + lw > x_right:
+            x = x_left
+            y += cell_h + g
+            rows += 1
+        placements.append(("label", x, y, grp["label"], lw))
+        x += lw + group_gap
+
+    # 每一行内容在水平方向居中
+    center_x = (x_left + x_right) / 2
+    row_bounds = {}
+    for _kind, px, py, _payload, w in placements:
+        lo, hi = row_bounds.get(py, (px, px + w))
+        row_bounds[py] = (min(lo, px), max(hi, px + w))
+    centered = []
+    for kind, px, py, payload, w in placements:
+        lo, hi = row_bounds[py]
+        shift = int(round(center_x - (lo + hi) / 2))
+        centered.append((kind, px + shift, py, payload, w))
+    placements = centered
+
+    # 行序上下翻转：让最低难度在左下、最高难度在右上
+    stride = cell_h + g
+    if flip_rows and rows > 1:
+        placements = [
+            (kind, px, y_top + (rows - 1) * stride - (py - y_top), payload, w)
+            for kind, px, py, payload, w in placements
+        ]
+
+    height = rows * cell_h + (rows - 1) * g
+    info = {"S": S, "g": g, "lv_h": lv_h, "label_font": label_font, "lv_font": lv_font}
+    return height, rows, placements, info
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--input", required=True)
@@ -150,6 +239,18 @@ def main():
     maker = (data.get("maker") or "").strip() or "雷人、牢达"
 
     tiers = resolve(data.get("tiers", []))
+    std_tiers = [t for t in tiers if t["kind"] == "standard"]
+    per_tiers = [t for t in tiers if t["kind"] == "personal"]
+    # 个人差难度排序（从最简单到最难，配合行序翻转 → 左下最简单、右上最难）：
+    #   1) 标签里出现 >10 的数（如 13+ - 0）→ 视为最简单的等级，排在最前；
+    #   2) 其余按标签里的数字（区间平均值）从小到大排，数字越大越难：0-2 < 1-2 < ... < 5-6。
+    def _personal_key(t):
+        if has_big_number(t["label"]):
+            return (0, 0.0)
+        nums = [float(n) for n in re.findall(r"\d+(?:\.\d+)?", t["label"])]
+        return (1, sum(nums) / len(nums) if nums else 0.0)
+
+    per_groups = sorted(per_tiers, key=_personal_key)
     canvas = apply_overlay(load_bg())
     draw = ImageDraw.Draw(canvas)
 
@@ -198,21 +299,42 @@ def main():
             draw.text((right_cx, dy), ln, font=desc_font, anchor="mm", fill=TEXT_COLOR)
             dy += 46
 
-    # 3) 难度表：左侧等级标签 + 右侧封面（封面下方标定数，Re:Master 加内边框）
-    area_x = content_left + LABEL_COL_W
-    W_mid = content_right - area_x
-    if tiers:
-        counts = [len(t["covers"]) for t in tiers]
-        S, g, tier_gap, per_row, cell_h, lv_h = fit_layout(counts, W_mid, H_table)
+    # 3) 难度表：标准难度在上、个人差难度在下
+    area_x = TABLE_LEFT + LABEL_COL_W
+    W_mid = TABLE_RIGHT - area_x
+    SECTION_GAP = 46
+
+    # 先确定个人差难度区域的高度（尽量 2 行内、不超过表格高度的 32%）
+    per_S = per_h = 0
+    if per_tiers:
+        max_rows = 2 if std_tiers else 8
+        max_h = H_table * (0.32 if std_tiers else 0.85)
+        chosen = None
+        for S in range(130, 59, -2):
+            h, rows, _, info = personal_layout(per_groups, content_left, content_right, 0, S)
+            if rows <= max_rows and h <= max_h:
+                chosen = (S, h, info)
+                break
+        if chosen is None:
+            h, _, _, info = personal_layout(per_groups, content_left, content_right, 0, 60)
+            chosen = (60, h, info)
+        per_S, per_h, per_info = chosen
+
+    H_std = H_table - ((per_h + SECTION_GAP) if per_tiers else 0)
+
+    # 标准难度：左侧等级标签 + 右侧封面（封面下方标定数，Re:Master 加内边框）
+    if std_tiers:
+        counts = [len(t["covers"]) for t in std_tiers]
+        S, g, tier_gap, per_row, cell_h, lv_h = fit_layout(counts, W_mid, H_std)
         label_font = find_font(max(32, int(S * 0.5)))
         lv_font = find_font(max(16, int(S * 0.22)))
 
         y = table_top
-        for t in tiers:
+        for t in std_tiers:
             rows = (len(t["covers"]) + per_row - 1) // per_row
             bh = rows * cell_h + (rows - 1) * g
             draw.text(
-                (content_left + LABEL_COL_W // 2, y + S // 2),
+                (TABLE_LEFT + LABEL_COL_W // 2, y + S // 2),
                 t["label"],
                 font=label_font,
                 anchor="mm",
@@ -231,13 +353,39 @@ def main():
                     draw.rectangle([cx, cy, cx + S - 1, cy + S - 1], outline=REMASTER_BORDER, width=bw)
                 draw.text((cx + S // 2, cy + S + lv_h // 2), cover["lv"], font=lv_font, anchor="mm", fill=TEXT_COLOR)
                 cx += S + g
-                if cx + S > content_right:
+                if cx + S > TABLE_RIGHT:
                     cx = area_x
                     cy += cell_h + g
             y += bh + tier_gap
 
+    # 个人差难度：放在标准难度下方
+    if per_tiers:
+        per_top = table_bottom - per_h
+        _, _, placements, info = personal_layout(
+            per_groups, content_left, content_right, per_top, per_S, flip_rows=True
+        )
+        for kind, px, py, payload, w in placements:
+            if kind == "cover":
+                try:
+                    im = Image.open(io.BytesIO(payload["data"])).convert("RGB").resize((per_S, per_S), Image.LANCZOS)
+                except Exception:
+                    im = Image.new("RGB", (per_S, per_S), (200, 200, 200))
+                canvas.paste(im, (px, py))
+                if payload["dif"] == "Re:Master":
+                    bw = max(2, int(per_S * 0.06))
+                    draw.rectangle([px, py, px + per_S - 1, py + per_S - 1], outline=REMASTER_BORDER, width=bw)
+                draw.text(
+                    (px + per_S // 2, py + per_S + info["lv_h"] // 2),
+                    payload["lv"],
+                    font=info["lv_font"],
+                    anchor="mm",
+                    fill=TEXT_COLOR,
+                )
+            else:
+                draw.text((px, py + per_S // 2), payload, font=info["label_font"], anchor="lm", fill=TEXT_COLOR)
+
     canvas.save(args.output)
-    print(f"ok {canvas.width}x{canvas.height} {len(tiers)} tiers")
+    print(f"ok {canvas.width}x{canvas.height} std={len(std_tiers)} personal={len(per_tiers)}")
 
 
 if __name__ == "__main__":
