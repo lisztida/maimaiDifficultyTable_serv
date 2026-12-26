@@ -32,6 +32,9 @@ TABLE_RIGHT = 2290  # 难度表右边缘（右侧留出更多空白）
 TEXT_COLOR = (222, 52, 152)   # 标题/标签/数字的文字颜色（更亮，接近参考图的品红）
 DESC_COLOR = (0, 0, 0)        # 说明文字默认黑色
 REMASTER_BORDER = (220, 188, 247)  # #dcbcf7
+BADGE_SD_BG = (47, 123, 255)       # #2f7bff —— 前端 .card-badge.sd
+BADGE_DX_BG = (255, 140, 47)       # #ff8c2f —— 前端 .card-badge.dx
+BADGE_TEXT = (255, 255, 255)
 
 # 说明文字：每行是若干 (文本, 是否用标题色) 片段；默认黑色
 DESC_P1 = [
@@ -112,6 +115,29 @@ def draw_line_segments(draw, cx, cy, segments, font):
         x += w
 
 
+def draw_type_badge(draw, x, y, S, typ):
+    """在封面右上角画 SD/DX 小标签（对应前端标准卡片的 .card-badge）。"""
+    is_sd = typ == "Standard"
+    text = "SD" if is_sd else "DX"
+    bg = BADGE_SD_BG if is_sd else BADGE_DX_BG
+    fs = max(10, int(round(S * 0.14)))
+    try:
+        font = ImageFont.truetype(r"C:\Windows\Fonts\msyhbd.ttc", fs)
+    except Exception:
+        font = find_font(fs, cjk=True, bold=True)
+    tw = font.getlength(text)
+    pad_x = max(3, int(round(S * 0.07)))
+    pad_y = max(1, int(round(S * 0.02)))
+    bw = int(round(tw)) + 2 * pad_x
+    bh = int(round(fs * 1.4)) + 2 * pad_y
+    off = max(2, int(round(S * 0.04)))
+    x0 = x + S - off - bw
+    y0 = y + off
+    r = max(2, int(round(S * 0.055)))
+    draw.rounded_rectangle([x0, y0, x0 + bw, y0 + bh], radius=r, fill=bg)
+    draw.text((x0 + bw / 2, y0 + bh / 2), text, font=font, anchor="mm", fill=BADGE_TEXT)
+
+
 def resolve(tiers):
     """返回 [{label, covers:[{data, lv, dif}], kind, labelImage}]，
     kind 为 standard / personal / special。"""
@@ -130,14 +156,14 @@ def resolve(tiers):
             continue
         covers = []
         for sid in tier.get("images", []):
-            row = conn.execute("SELECT shortId, lv, dif FROM songs WHERE id = ?", (sid,)).fetchone()
+            row = conn.execute("SELECT shortId, lv, dif, type FROM songs WHERE id = ?", (sid,)).fetchone()
             if not row:
                 continue
-            short_id, lv, dif = row
+            short_id, lv, dif, typ = row
             blob = conn.execute("SELECT data FROM covers WHERE shortId = ?", (short_id,)).fetchone()
             if not blob:
                 continue
-            covers.append({"data": blob[0], "lv": lv, "dif": dif})
+            covers.append({"data": blob[0], "lv": lv, "dif": dif, "type": typ})
         if covers or kind == "special":
             out.append({"label": label, "covers": covers, "kind": kind, "labelImage": label_image})
     conn.close()
@@ -568,6 +594,7 @@ def main():
                 if cover["dif"] == "Re:Master":
                     bw = max(2, int(S * 0.06))
                     draw.rectangle([cx, cy, cx + S - 1, cy + S - 1], outline=REMASTER_BORDER, width=bw)
+                draw_type_badge(draw, cx, cy, S, cover.get("type"))
                 draw.text((cx + S // 2, cy + S + lv_h // 2), cover["lv"], font=lv_font, anchor="mm", fill=TEXT_COLOR)
                 cx += S + g
                 if cx + S > TABLE_RIGHT:
@@ -623,6 +650,7 @@ def main():
                     if cover["dif"] == "Re:Master":
                         bw = max(2, int(Sp * 0.06))
                         draw.rectangle([cx, cy, cx + Sp - 1, cy + Sp - 1], outline=REMASTER_BORDER, width=bw)
+                    draw_type_badge(draw, cx, cy, Sp, cover.get("type"))
                     draw.text(
                         (cx + Sp // 2, cy + Sp + sp_lvh // 2),
                         cover["lv"],
@@ -656,6 +684,7 @@ def main():
                 if payload["dif"] == "Re:Master":
                     bw = max(2, int(per_S * 0.06))
                     draw.rectangle([px, py, px + per_S - 1, py + per_S - 1], outline=REMASTER_BORDER, width=bw)
+                draw_type_badge(draw, px, py, per_S, payload.get("type"))
                 draw.text(
                     (px + per_S // 2, py + per_S + info["lv_h"] // 2),
                     payload["lv"],
