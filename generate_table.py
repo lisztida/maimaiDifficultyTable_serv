@@ -2,6 +2,7 @@
 # 用法：python generate_table.py --input <tiers.json> --output <out.png>
 
 import argparse
+import base64
 import io
 import json
 import os
@@ -28,19 +29,21 @@ DESC_H = 220        # 说明区高度（有说明时）
 LABEL_COL_W = 170   # 左侧等级标签列宽（标签与封面保持约 50px 间距）
 TABLE_LEFT = 120    # 难度表左边缘（更贴近左侧面板边界）
 TABLE_RIGHT = 2290  # 难度表右边缘（右侧留出更多空白）
-TEXT_COLOR = (82, 30, 76)
+TEXT_COLOR = (222, 52, 152)   # 标题/标签/数字的文字颜色（更亮，接近参考图的品红）
+DESC_COLOR = (0, 0, 0)        # 说明文字默认黑色
 REMASTER_BORDER = (220, 188, 247)  # #dcbcf7
 
+# 说明文字：每行是若干 (文本, 是否用标题色) 片段；默认黑色
 DESC_P1 = [
-    "本表是参考排行榜数据、分析谱面特点得出",
-    "在充分研究且游玩谱面的前提下",
-    "主要针对达成100.5左右 成绩的相对难度",
-    "当然对于想达成其他水准成绩的玩家，此表仍有参考价值",
+    [("本表是参考排行榜数据、分析谱面特点得出", False)],
+    [("在充分研究且游玩谱面的前提下", True)],
+    [("主要针对达成", False), ("100.5左右", True), (" 成绩的相对难度", False)],
+    [("当然对于想达成其他水准成绩的玩家，此表仍有参考价值", False)],
 ]
-DESC_P2_HEAD = "个人差因素说明"
+DESC_P2_HEAD = [[("个人差因素说明", False)]]
 DESC_P2 = [
-    "例如表上标为3档的歌，体感为2或4档 均为正常现象",
-    "体感超出正常范围可视作个人的擅长/不擅长曲目",
+    [("例如表上标为3档的歌，体感为2或4档 ", False), ("均为正常现象", True)],
+    [("体感超出正常范围可视作个人的擅长/不擅长曲目", False)],
 ]
 
 
@@ -59,16 +62,28 @@ def has_big_number(label: str) -> bool:
     return any(float(n) > 10 for n in re.findall(r"\d+(?:\.\d+)?", label or ""))
 
 
-def find_font(size: int, cjk: bool = False):
+def find_font(size: int, cjk: bool = False, bold: bool = False):
+    def user_font(name: str) -> str:
+        d = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "Windows", "Fonts")
+        return os.path.join(d, name)
+
     if cjk:
-        candidates = [
+        bold_candidates = [
+            user_font("华康勘亭流W9(P).TTF"),
+            r"C:\Windows\Fonts\msyhbd.ttc",
+            r"C:\Windows\Fonts\simhei.ttf",
+        ]
+        normal_candidates = [
+            user_font("华康勘亭流W9(P).TTF"),
             r"C:\Windows\Fonts\msyh.ttc",
             r"C:\Windows\Fonts\msyhbd.ttc",
             r"C:\Windows\Fonts\simhei.ttf",
             r"C:\Windows\Fonts\meiryo.ttc",
         ]
+        candidates = bold_candidates + normal_candidates if bold else normal_candidates
     else:
         candidates = [
+            user_font("华康POP2体W9-GB.ttc"),
             r"C:\Windows\Fonts\arialbd.ttf",
             r"C:\Windows\Fonts\arial.ttf",
             r"C:\Windows\Fonts\segoeuib.ttf",
@@ -82,13 +97,32 @@ def find_font(size: int, cjk: bool = False):
     return ImageFont.load_default()
 
 
+def draw_line_segments(draw, cx, cy, segments, font):
+    """在 (cx, cy) 水平居中绘制一行混色文字。segments: [(text, 是否标题色)]"""
+    widths = [font.getlength(t) for t, _ in segments]
+    x = cx - sum(widths) / 2
+    for (text, highlight), w in zip(segments, widths):
+        draw.text(
+            (x, cy),
+            text,
+            font=font,
+            anchor="lm",
+            fill=TEXT_COLOR if highlight else DESC_COLOR,
+        )
+        x += w
+
+
 def resolve(tiers):
-    """返回 [{label, covers:[{data, lv, dif}], kind}]，kind 为 standard / personal。"""
+    """返回 [{label, covers:[{data, lv, dif}], kind, labelImage}]，
+    kind 为 standard / personal / special。"""
     conn = sqlite3.connect(DB_PATH)
     out = []
     for tier in tiers:
         label = (tier.get("label") or "").strip()
-        if is_standard_label(label):
+        label_image = (tier.get("labelImage") or "").strip()
+        if label_image:
+            kind = "special"
+        elif is_standard_label(label):
             kind = "standard"
         elif is_personal_label(label):
             kind = "personal"
@@ -104,8 +138,8 @@ def resolve(tiers):
             if not blob:
                 continue
             covers.append({"data": blob[0], "lv": lv, "dif": dif})
-        if covers:
-            out.append({"label": label, "covers": covers, "kind": kind})
+        if covers or kind == "special":
+            out.append({"label": label, "covers": covers, "kind": kind, "labelImage": label_image})
     conn.close()
     return out
 
@@ -225,6 +259,146 @@ def personal_layout(groups, x_left, x_right, y_top, S, flip_rows=False):
     return height, rows, placements, info
 
 
+def decode_label_image(data_url: str):
+    """把 data:image/...;base64,... 解码成 PIL 图像（失败返回 None）。"""
+    try:
+        if not data_url or "," not in data_url:
+            return None
+        raw = base64.b64decode(data_url.split(",", 1)[1])
+        im = Image.open(io.BytesIO(raw))
+        im.load()
+        return im.convert("RGBA")
+    except Exception:
+        return None
+
+
+def _special_metrics(spc_tiers, S, avail_w, label_h=None):
+    """按给定封面尺寸 S 和可用宽度 avail_w，算出特殊等级区块的尺寸与各组相对位置。
+    特殊等级按流式排布：一组 = [图片标签][该等级的封面...]，放不下就换行。"""
+    g = max(8, S // 10)
+    lv_h = max(18, int(S * 0.32))
+    cell_h = S + lv_h
+    img_h = label_h if label_h else max(36, int(S * 0.55))
+    gap_img = max(14, S // 4)
+    group_gap = max(20, int(S * 0.4))
+
+    x = 0
+    y = 0
+    block_w = 0
+    items = []
+    for t in spc_tiers:
+        img = t.get("_img")
+        iw = 0
+        if img is not None and img.height > 0:
+            iw = max(1, int(round(img_h * img.width / img.height)))
+        iw = min(iw, max(0, avail_w - gap_img - S))
+        n = len(t["covers"])
+        cpr = max(1, (avail_w - iw - gap_img + g) // (S + g)) if n else 1
+        occ_rows = max(1, (n + cpr - 1) // cpr) if n else 1
+        cw = (min(n, cpr) * (S + g) - g) if n else 0
+        # 图片放在封面右边：一组 = [封面...][图片]
+        gw = (cw + gap_img + iw) if (n and iw > 0) else (cw if n else iw)
+        gh = occ_rows * cell_h + (occ_rows - 1) * g
+
+        if x > 0 and x + gw > avail_w:
+            x = 0
+            y += cell_h + group_gap
+
+        items.append(
+            {"img": img, "iw": iw, "cw": cw, "x": x, "y": y, "cpr": cpr, "covers": t["covers"], "w": gw, "h": gh}
+        )
+        block_w = max(block_w, x + gw)
+        if occ_rows > 1:
+            y += gh + group_gap
+            x = 0
+        else:
+            x += gw + group_gap
+    block_h = max((it["y"] + it["h"]) for it in items) if items else 0
+    return block_w, block_h, items
+
+
+def place_specials(spc_tiers, std_rows, area_x, S, g, cell_h, lv_h, table_top, table_right):
+    """在标准难度区域的「右上空白」里找位置放特殊等级区块。
+    返回 (x0, y0, Sp, gg, lvh, ch, items) 或 None。"""
+    for t in spc_tiers:
+        t["_img"] = decode_label_image(t.get("labelImage") or "")
+
+    # 候选空白：从最上面一行开始逐行纳入，覆盖列数只增不减 → 左侧空白宽度越来越窄
+    cands = []
+    max_cols = 0
+    for (ry, cnt) in std_rows:
+        max_cols = max(max_cols, cnt)
+        fx = area_x + max_cols * (S + g)
+        fw = table_right - fx
+        fh = ry + cell_h - table_top
+        if fw > 0 and fh > 0:
+            cands.append((fx, fw, fh))
+
+    # 特殊等级越少，封面就可以放得越大：从大到小试，取第一个能放进右上空白区、
+    # 且不遮挡其他等级封面的尺寸。上限：
+    #   - 特殊等级 >= 5 个：不再放大，与普通等级一致（最多 S）；
+    #   - 只有 1 个特殊等级：封面边长不超过普通等级封面的 2 倍；
+    #   - 2~4 个：在 [S, 2×S] 之间随个数递减（1.75 / 1.5 / 1.25 × S）。
+    n_sp = len(spc_tiers)
+    if n_sp >= 5:
+        max_sz, min_sz = S, 40
+    elif n_sp == 1:
+        max_sz, min_sz = max(40, int(S * 2.0)), 40
+    else:
+        factor = 2.0 - (n_sp - 1) * 0.25
+        max_sz, min_sz = max(S, int(S * factor)), S
+    cover_sizes = []
+    sz = max_sz
+    while sz >= min_sz:
+        if sz not in cover_sizes:
+            cover_sizes.append(sz)
+        nxt = int(sz * 0.94)
+        if nxt >= sz:
+            nxt = sz - 1
+        sz = nxt
+    if S not in cover_sizes:
+        # 确保标准封面尺寸也在候选里（能放下时至少与普通等级同尺寸）
+        cover_sizes.append(S)
+        cover_sizes.sort(reverse=True)
+
+    label_h = max(36, int(S * 0.55))  # 等级图片大小：与普通等级数字相当
+
+    def _try(Sp):
+        gg = max(8, Sp // 10)
+        lvh = max(18, int(Sp * 0.32))
+        ch = Sp + lvh
+        for (fx, fw, fh) in cands:
+            bw, bh, items = _special_metrics(spc_tiers, Sp, fw, label_h)
+            if bw <= fw and bh <= fh:
+                return table_right - bw, table_top, Sp, gg, lvh, ch, items  # 整个表格右对齐
+        return None
+
+    chosen = None
+    for Sp in cover_sizes:
+        chosen = _try(Sp)
+        if chosen:
+            break
+    if chosen:
+        # 逐像素细调，把尺寸顶到「正好能放下」的最大值
+        while chosen[2] < max_sz:
+            nxt = _try(chosen[2] + 1)
+            if not nxt:
+                break
+            chosen = nxt
+        return chosen
+
+    # 实在放不下：用最宽的候选区，封面临时缩小
+    if cands:
+        fx, fw, _fh = max(cands, key=lambda c: c[1])
+        Sp = max(40, int(S * 0.55))
+        gg = max(8, Sp // 10)
+        lvh = max(18, int(Sp * 0.32))
+        ch = Sp + lvh
+        _bw, _bh, items = _special_metrics(spc_tiers, Sp, fw, label_h)
+        return table_right - _bw, table_top, Sp, gg, lvh, ch, items
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--input", required=True)
@@ -241,6 +415,7 @@ def main():
     tiers = resolve(data.get("tiers", []))
     std_tiers = [t for t in tiers if t["kind"] == "standard"]
     per_tiers = [t for t in tiers if t["kind"] == "personal"]
+    spc_tiers = [t for t in tiers if t["kind"] == "special"]
     # 个人差难度排序（从最简单到最难，配合行序翻转 → 左下最简单、右上最难）：
     #   1) 标签里出现 >10 的数（如 13+ - 0）→ 视为最简单的等级，排在最前；
     #   2) 其余按标签里的数字（区间平均值）从小到大排，数字越大越难：0-2 < 1-2 < ... < 5-6。
@@ -267,7 +442,7 @@ def main():
 
     # 1) 标题（居中）
     if title:
-        title_font = find_font(84, cjk=True)
+        title_font = find_font(84, cjk=True, bold=True)
         draw.text(
             (CANVAS_W // 2, MARGIN_TOP + TITLE_H // 2),
             title,
@@ -280,35 +455,61 @@ def main():
     if add_desc:
         desc_font = find_font(30, cjk=True)
         head_font = find_font(34, cjk=True)
-        left_cx = content_left + (content_right - content_left) // 4
-        right_cx = content_left + (content_right - content_left) * 3 // 4
-
-        left_lines = DESC_P1
-        right_head = DESC_P2_HEAD
-        right_lines = DESC_P2 + [f"制表：{maker}"]
+        # 两列说明各自居中，中心位置比之前更靠近中间（参考图约 0.31 / 0.69）
+        left_cx = content_left + int((content_right - content_left) * 0.31)
+        right_cx = content_left + int((content_right - content_left) * 0.69)
 
         dy = desc_top + 20
-        for ln in left_lines:
-            draw.text((left_cx, dy), ln, font=desc_font, anchor="mm", fill=TEXT_COLOR)
+        for seg in DESC_P1:
+            draw_line_segments(draw, left_cx, dy, seg, desc_font)
             dy += 46
 
         dy = desc_top + 20
-        draw.text((right_cx, dy), right_head, font=head_font, anchor="mm", fill=TEXT_COLOR)
+        for seg in DESC_P2_HEAD:
+            draw_line_segments(draw, right_cx, dy, seg, head_font)
         dy += 52
-        for ln in right_lines:
-            draw.text((right_cx, dy), ln, font=desc_font, anchor="mm", fill=TEXT_COLOR)
+        for seg in DESC_P2:
+            draw_line_segments(draw, right_cx, dy, seg, desc_font)
             dy += 46
+        draw_line_segments(draw, right_cx, dy, [(f"制表：{maker}", True)], desc_font)
 
     # 3) 难度表：标准难度在上、个人差难度在下
     area_x = TABLE_LEFT + LABEL_COL_W
     W_mid = TABLE_RIGHT - area_x
     SECTION_GAP = 46
 
-    # 先确定个人差难度区域的高度（尽量 2 行内、不超过表格高度的 32%）
+    counts = [len(t["covers"]) for t in std_tiers]
+
+    def _std_height(S):
+        """标准难度在封面尺寸 S 下所需的最小高度（不含额外 tier_gap 分配）。"""
+        g0 = max(8, S // 10)
+        lv0 = max(18, int(S * 0.32))
+        ch0 = S + lv0
+        pr0 = max(1, (W_mid + g0) // (S + g0))
+        gap0 = max(12, S // 5)
+        rows0 = sum((c + pr0 - 1) // pr0 for c in counts)
+        return rows0 * (ch0 + g0) + (len(counts) - 1) * gap0
+
+    # 选择封面尺寸：
+    #   - 标准难度与个人差难度共用同一个封面尺寸 S；
+    #   - 只有个人差时，个人差自行选尺寸（上限 130）。
     per_S = per_h = 0
-    if per_tiers:
-        max_rows = 2 if std_tiers else 8
-        max_h = H_table * (0.32 if std_tiers else 0.85)
+    common_S = None
+    if std_tiers and per_tiers:
+        for S in range(200, 59, -2):
+            h_per, _rows, _, _info = personal_layout(per_groups, content_left, content_right, 0, S)
+            h_std_avail = H_table - h_per - SECTION_GAP
+            if h_std_avail > 0 and _std_height(S) <= h_std_avail:
+                common_S = S
+                per_S, per_h = S, h_per
+                break
+        if common_S is None:
+            common_S = 60
+            per_S = 60
+            per_h, _, _, _ = personal_layout(per_groups, content_left, content_right, 0, 60)
+    elif per_tiers:
+        max_rows = 8
+        max_h = H_table * 0.85
         chosen = None
         for S in range(130, 59, -2):
             h, rows, _, info = personal_layout(per_groups, content_left, content_right, 0, S)
@@ -323,16 +524,32 @@ def main():
     H_std = H_table - ((per_h + SECTION_GAP) if per_tiers else 0)
 
     # 标准难度：左侧等级标签 + 右侧封面（封面下方标定数，Re:Master 加内边框）
+    std_rows = []
+    std_metrics = None
     if std_tiers:
-        counts = [len(t["covers"]) for t in std_tiers]
-        S, g, tier_gap, per_row, cell_h, lv_h = fit_layout(counts, W_mid, H_std)
-        label_font = find_font(max(32, int(S * 0.5)))
+        if common_S is not None:
+            S = common_S
+            g = max(8, S // 10)
+            lv_h = max(18, int(S * 0.32))
+            cell_h = S + lv_h
+            per_row = max(1, (W_mid + g) // (S + g))
+            base_gap = max(12, S // 5)
+            extra = H_std - _std_height(S)
+            tier_gap = base_gap + (min(extra // (len(counts) - 1), S) if len(counts) > 1 else 0)
+        else:
+            S, g, tier_gap, per_row, cell_h, lv_h = fit_layout(counts, W_mid, H_std)
+        std_metrics = (S, g, cell_h, lv_h)
+        # 标准等级数字字号：比原来大一些（约 0.72×封面尺寸，封顶 60）
+        label_font = find_font(min(60, max(44, int(S * 0.72))))
         lv_font = find_font(max(16, int(S * 0.22)))
 
         y = table_top
         for t in std_tiers:
             rows = (len(t["covers"]) + per_row - 1) // per_row
             bh = rows * cell_h + (rows - 1) * g
+            for r in range(rows):
+                cnt = min(per_row, len(t["covers"]) - r * per_row)
+                std_rows.append((y + r * (cell_h + g), cnt))
             draw.text(
                 (TABLE_LEFT + LABEL_COL_W // 2, y + S // 2),
                 t["label"],
@@ -357,6 +574,71 @@ def main():
                     cx = area_x
                     cy += cell_h + g
             y += bh + tier_gap
+
+    # 特殊等级：放在标准难度区的右上空白处（那里高难度歌少，空位大）
+    if spc_tiers:
+        placed = None
+        if std_metrics:
+            placed = place_specials(
+                spc_tiers,
+                std_rows,
+                area_x,
+                std_metrics[0],
+                std_metrics[1],
+                std_metrics[2],
+                std_metrics[3],
+                table_top,
+                TABLE_RIGHT,
+            )
+        else:
+            for t in spc_tiers:
+                t["_img"] = decode_label_image(t.get("labelImage") or "")
+            Sp = 74
+            sp_g = max(8, Sp // 10)
+            sp_lvh = max(18, int(Sp * 0.32))
+            sp_ch = Sp + sp_lvh
+            _bw, _bh, items = _special_metrics(spc_tiers, Sp, TABLE_RIGHT - area_x)
+            placed = (TABLE_RIGHT - _bw, table_top, Sp, sp_g, sp_lvh, sp_ch, items)
+        if placed:
+            x0, y0, Sp, sp_g, sp_lvh, sp_ch, items = placed
+            sp_lv_font = find_font(max(16, int(Sp * 0.22)))
+            img_h = max(36, int((std_metrics[0] if std_metrics else Sp) * 0.55))
+            gap_img = max(14, Sp // 4)
+            for item in items:
+                gy = y0 + item["y"]
+                gx = x0 + item["x"]
+                iw = item["iw"]
+                img = item["img"]
+                cx = gx
+                cy = gy
+                for idx, cover in enumerate(item["covers"]):
+                    if idx > 0 and idx % item["cpr"] == 0:
+                        cx = gx
+                        cy += sp_ch + sp_g
+                    try:
+                        im = Image.open(io.BytesIO(cover["data"])).convert("RGB").resize((Sp, Sp), Image.LANCZOS)
+                    except Exception:
+                        im = Image.new("RGB", (Sp, Sp), (200, 200, 200))
+                    canvas.paste(im, (cx, cy))
+                    if cover["dif"] == "Re:Master":
+                        bw = max(2, int(Sp * 0.06))
+                        draw.rectangle([cx, cy, cx + Sp - 1, cy + Sp - 1], outline=REMASTER_BORDER, width=bw)
+                    draw.text(
+                        (cx + Sp // 2, cy + Sp + sp_lvh // 2),
+                        cover["lv"],
+                        font=sp_lv_font,
+                        anchor="mm",
+                        fill=TEXT_COLOR,
+                    )
+                    cx += Sp + sp_g
+                # 等级图片放在封面的右边
+                if img is not None and iw > 0:
+                    try:
+                        im_res = img.resize((iw, img_h), Image.LANCZOS)
+                        ix = gx + item["cw"] + (gap_img if item["covers"] else 0)
+                        canvas.paste(im_res, (ix, gy + (sp_ch - img_h) // 2), im_res)
+                    except Exception:
+                        pass
 
     # 个人差难度：放在标准难度下方
     if per_tiers:
@@ -385,7 +667,7 @@ def main():
                 draw.text((px, py + per_S // 2), payload, font=info["label_font"], anchor="lm", fill=TEXT_COLOR)
 
     canvas.save(args.output)
-    print(f"ok {canvas.width}x{canvas.height} std={len(std_tiers)} personal={len(per_tiers)}")
+    print(f"ok {canvas.width}x{canvas.height} std={len(std_tiers)} personal={len(per_tiers)} special={len(spc_tiers)}")
 
 
 if __name__ == "__main__":
