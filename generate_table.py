@@ -30,6 +30,7 @@ LABEL_COL_W = 170   # 左侧等级标签列宽（标签与封面保持约 50px �
 TABLE_LEFT = 120    # 难度表左边缘（更贴近左侧面板边界）
 TABLE_RIGHT = 2290  # 难度表右边缘（右侧留出更多空白）
 TEXT_COLOR = (222, 52, 152)   # 标题/标签/数字的文字颜色（更亮，接近参考图的品红）
+LV_ALT_COLOR = (33, 203, 103)  # 定数里 "/" 及其后部分的补色（TEXT_COLOR 的 RGB 补色 255-c）
 DESC_COLOR = (0, 0, 0)        # 说明文字默认黑色
 REMASTER_BORDER = (220, 188, 247)  # #dcbcf7
 BADGE_SD_BG = (47, 123, 255)       # #2f7bff —— 前端 .card-badge.sd
@@ -138,6 +139,23 @@ def draw_type_badge(draw, x, y, S, typ):
     draw.text((x0 + bw / 2, y0 + bh / 2), text, font=font, anchor="mm", fill=BADGE_TEXT)
 
 
+def draw_lv_text(draw, cx, cy, text, font, color=TEXT_COLOR, alt_color=LV_ALT_COLOR):
+    """水平居中绘制定数；若含 "/"（如 14.5/14.7），"/" 及其后面的部分用补色。"""
+    text = str(text)
+    if "/" in text:
+        idx = text.index("/")
+        head, tail = text[:idx], text[idx:]
+    else:
+        head, tail = text, ""
+    w_head = font.getlength(head)
+    w_tail = font.getlength(tail)
+    x = cx - (w_head + w_tail) / 2
+    if head:
+        draw.text((x, cy), head, font=font, anchor="lm", fill=color)
+    if tail:
+        draw.text((x + w_head, cy), tail, font=font, anchor="lm", fill=alt_color)
+
+
 def resolve(tiers):
     """返回 [{label, covers:[{data, lv, dif}], kind, labelImage}]，
     kind 为 standard / personal / special。"""
@@ -155,11 +173,16 @@ def resolve(tiers):
         else:
             continue
         covers = []
+        lv_overrides = tier.get("lvOverrides") or {}
         for sid in tier.get("images", []):
             row = conn.execute("SELECT shortId, lv, dif, type FROM songs WHERE id = ?", (sid,)).fetchone()
             if not row:
                 continue
             short_id, lv, dif, typ = row
+            # 前端在详细卡片里改过定数：传入的 lv 若与库里的不同，以传入值为准
+            ov = lv_overrides.get(sid) if isinstance(lv_overrides, dict) else None
+            if isinstance(ov, str) and ov.strip() and ov.strip() != lv:
+                lv = ov.strip()
             blob = conn.execute("SELECT data FROM covers WHERE shortId = ?", (short_id,)).fetchone()
             if not blob:
                 continue
@@ -436,7 +459,7 @@ def main():
 
     title = (data.get("title") or "").strip()
     add_desc = bool(data.get("addDescription", True))
-    maker = (data.get("maker") or "").strip() or "雷人、牢达"
+    maker = (data.get("maker") or "").strip() or "雷人、牢达、DeepSeek"
 
     tiers = resolve(data.get("tiers", []))
     std_tiers = [t for t in tiers if t["kind"] == "standard"]
@@ -595,7 +618,7 @@ def main():
                     bw = max(2, int(S * 0.06))
                     draw.rectangle([cx, cy, cx + S - 1, cy + S - 1], outline=REMASTER_BORDER, width=bw)
                 draw_type_badge(draw, cx, cy, S, cover.get("type"))
-                draw.text((cx + S // 2, cy + S + lv_h // 2), cover["lv"], font=lv_font, anchor="mm", fill=TEXT_COLOR)
+                draw_lv_text(draw, cx + S // 2, cy + S + lv_h // 2, cover["lv"], lv_font)
                 cx += S + g
                 if cx + S > TABLE_RIGHT:
                     cx = area_x
@@ -651,13 +674,7 @@ def main():
                         bw = max(2, int(Sp * 0.06))
                         draw.rectangle([cx, cy, cx + Sp - 1, cy + Sp - 1], outline=REMASTER_BORDER, width=bw)
                     draw_type_badge(draw, cx, cy, Sp, cover.get("type"))
-                    draw.text(
-                        (cx + Sp // 2, cy + Sp + sp_lvh // 2),
-                        cover["lv"],
-                        font=sp_lv_font,
-                        anchor="mm",
-                        fill=TEXT_COLOR,
-                    )
+                    draw_lv_text(draw, cx + Sp // 2, cy + Sp + sp_lvh // 2, cover["lv"], sp_lv_font)
                     cx += Sp + sp_g
                 # 等级图片放在封面的右边
                 if img is not None and iw > 0:
@@ -685,13 +702,7 @@ def main():
                     bw = max(2, int(per_S * 0.06))
                     draw.rectangle([px, py, px + per_S - 1, py + per_S - 1], outline=REMASTER_BORDER, width=bw)
                 draw_type_badge(draw, px, py, per_S, payload.get("type"))
-                draw.text(
-                    (px + per_S // 2, py + per_S + info["lv_h"] // 2),
-                    payload["lv"],
-                    font=info["lv_font"],
-                    anchor="mm",
-                    fill=TEXT_COLOR,
-                )
+                draw_lv_text(draw, px + per_S // 2, py + per_S + info["lv_h"] // 2, payload["lv"], info["lv_font"])
             else:
                 draw.text((px, py + per_S // 2), payload, font=info["label_font"], anchor="lm", fill=TEXT_COLOR)
 
