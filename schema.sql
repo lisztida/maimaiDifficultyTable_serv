@@ -17,3 +17,11 @@ CREATE TABLE IF NOT EXISTS covers (
   shortId TEXT PRIMARY KEY,
   data    BLOB NOT NULL
 );
+
+-- 默认特殊等级表（与歌曲数据一样存入 SQLite）：data 为等级图片的 PNG 原始字节
+CREATE TABLE IF NOT EXISTS special_tiers (
+  id    TEXT PRIMARY KEY,      -- 如 cong / hezi
+  name  TEXT NOT NULL,         -- 如 葱 / 盒子
+  ord   INTEGER NOT NULL DEFAULT 0,
+  data  BLOB NOT NULL
+);

@@ -8,8 +8,19 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 RESOURCE_DIR = os.path.join(ROOT, "..", "..", "resource")
+SERVPLAN_DIR = os.path.join(ROOT, "..", "..", "servPlan")
 DATA_DIR = os.path.join(ROOT, "data")
 DB_PATH = os.path.join(DATA_DIR, "songs.db")
+
+# 默认特殊等级：servPlan 下的图片 → special_tiers 表（与歌曲数据一样存入 SQLite）
+SPECIAL_TIER_FILES = [
+    ("cong", "葱", "葱.png"),
+    ("fengbanxi", "逢板茜大头", "逢板茜大头.png"),
+    ("hezi", "盒子", "盒子.png"),
+    ("longtou", "龙头", "龙头.png"),
+    ("moguitou", "魔鬼头", "魔鬼头.png"),
+    ("shengdanshu", "圣诞树", "圣诞树.png"),
+]
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS songs (
@@ -29,6 +40,13 @@ CREATE TABLE IF NOT EXISTS songs (
 CREATE TABLE IF NOT EXISTS covers (
   shortId TEXT PRIMARY KEY,
   data    BLOB NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS special_tiers (
+  id    TEXT PRIMARY KEY,
+  name  TEXT NOT NULL,
+  ord   INTEGER NOT NULL DEFAULT 0,
+  data  BLOB NOT NULL
 );
 """
 
@@ -165,10 +183,28 @@ def main():
         "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         records,
     )
+
+    # 默认特殊等级图片
+    conn.execute("DELETE FROM special_tiers")
+    special_count = 0
+    for i, (sid, name, filename) in enumerate(SPECIAL_TIER_FILES):
+        img_path = os.path.join(SERVPLAN_DIR, filename)
+        if not os.path.exists(img_path):
+            print(f"[warn] 缺少特殊等级图片：{filename}")
+            continue
+        with open(img_path, "rb") as f:
+            data = f.read()
+        conn.execute(
+            "INSERT OR REPLACE INTO special_tiers (id, name, ord, data) VALUES (?, ?, ?, ?)",
+            (sid, name, i, sqlite3.Binary(data)),
+        )
+        special_count += 1
+
     conn.commit()
     conn.close()
 
     print(f"\n共解析出 {len(records)} 条谱面记录（跳过 {skipped} 个异常条目），封面 {covers_count} 张")
+    print(f"特殊等级 {special_count} 个")
     print(f"数据库已更新：{DB_PATH}")
 
 

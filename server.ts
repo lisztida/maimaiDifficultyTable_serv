@@ -2,7 +2,7 @@
 
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { countSongs, getCover, getSong, listSongsPaged } from "./db";
+import { countSongs, getCover, getSong, getSpecialTierImage, listSongsPaged, listSpecialTiers } from "./db";
 import { seedIfEmpty } from "./seed";
 
 seedIfEmpty();
@@ -71,6 +71,19 @@ const server = Bun.serve({
       return json({ items, total, page, pageSize, totalPages: Math.ceil(total / pageSize) });
     }
 
+    // 默认特殊等级列表（名称 + 图片 data URL）
+    if (req.method === "GET" && path === "/api/special-tiers") {
+      const items = listSpecialTiers().map((t) => {
+        const data = getSpecialTierImage(t.id);
+        return {
+          id: t.id,
+          name: t.name,
+          image: data ? `data:image/png;base64,${Buffer.from(data).toString("base64")}` : null,
+        };
+      });
+      return json({ items });
+    }
+
     const match = path.match(/^\/api\/songs\/(.+)$/);
     if (req.method === "GET" && match) {
       const id = decodeURIComponent(match[1]);
@@ -82,6 +95,15 @@ const server = Bun.serve({
     if (req.method === "GET" && path.startsWith("/covers/")) {
       const shortId = path.slice("/covers/".length).replace(/\.png$/i, "");
       const data = getCover(shortId);
+      if (data) {
+        return new Response(data, { headers: { "Content-Type": "image/png", ...CORS } });
+      }
+      return new Response("Not found", { status: 404 });
+    }
+
+    if (req.method === "GET" && path.startsWith("/special-tiers/")) {
+      const id = decodeURIComponent(path.slice("/special-tiers/".length)).replace(/\.png$/i, "");
+      const data = getSpecialTierImage(id);
       if (data) {
         return new Response(data, { headers: { "Content-Type": "image/png", ...CORS } });
       }

@@ -57,3 +57,23 @@ export function getCover(shortId: string): Uint8Array | null {
   const row = getCoverStmt.get(shortId) as { data: Uint8Array } | undefined;
   return row ? row.data : null;
 }
+
+// ---- 默认特殊等级（葱、盒子 ...）：与歌曲数据一样存放在 SQLite 中 ----
+
+export interface SpecialTier {
+  id: string;
+  name: string;
+  ord: number;
+}
+
+const listSpecialStmt = db.query("SELECT id, name, ord FROM special_tiers ORDER BY ord, id");
+const getSpecialDataStmt = db.query("SELECT data FROM special_tiers WHERE id = ?");
+
+export function listSpecialTiers(): SpecialTier[] {
+  return listSpecialStmt.all() as SpecialTier[];
+}
+
+export function getSpecialTierImage(id: string): Uint8Array | null {
+  const row = getSpecialDataStmt.get(id) as { data: Uint8Array } | undefined;
+  return row ? row.data : null;
+}
