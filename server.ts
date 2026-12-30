@@ -7,7 +7,7 @@
 
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { countSongs, getCover, getSong, getSpecialTierImage, listSongsPaged, listSpecialTiers } from "./db";
+import { countSongs, getCover, getSong, getSpecialTierImage, getThumb, listSongsPaged, listSpecialTiers } from "./db";
 import { seedIfEmpty } from "./seed";
 
 seedIfEmpty();
@@ -36,6 +36,12 @@ function json(data: unknown, status = 200, headers: Record<string, string> = {})
     status,
     headers: { "Content-Type": "application/json; charset=utf-8", ...CORS, ...headers },
   });
+}
+
+// 前端卡片统一用缩略图（WebP 300×300，平均 ~17KB；原图平均 ~600KB）。
+// 原图接口 /covers/* 保留；缩略图由 make_thumbs.py 生成到 thumbs 表。
+function withThumbBg<T extends { shortId: string }>(song: T): T {
+  return { ...song, bg: `/thumbs/${encodeURIComponent(song.shortId)}.webp` };
 }
 
 // ---- 找到带 Pillow 的 Python（优先环境变量，其次 PATH，再次 DSH 内置运行时）----
@@ -253,7 +259,7 @@ const server = Bun.serve({
       const page = Math.max(1, Number.parseInt(url.searchParams.get("page") ?? "1", 10) || 1);
       const pageSize = Math.max(1, Number.parseInt(url.searchParams.get("pageSize") ?? "50", 10) || 50);
       const total = countSongs();
-      const items = listSongsPaged((page - 1) * pageSize, pageSize);
+      const items = listSongsPaged((page - 1) * pageSize, pageSize).map(withThumbBg);
       return json(
         { items, total, page, pageSize, totalPages: Math.ceil(total / pageSize) },
         200,
@@ -279,7 +285,25 @@ const server = Bun.serve({
       const id = decodeURIComponent(match[1]);
       const song = getSong(id);
       if (!song) return json({ error: "not found" }, 404);
-      return json(song, 200, { "Cache-Control": CACHE_API });
+      return json(withThumbBg(song), 200, { "Cache-Control": CACHE_API });
+    }
+
+    if (req.method === "GET" && path.startsWith("/thumbs/")) {
+      const shortId = path.slice("/thumbs/".length).replace(/\.(webp|png|jpe?g)$/i, "");
+      const thumb = getThumb(shortId);
+      if (thumb) {
+        return new Response(thumb, {
+          headers: { "Content-Type": "image/webp", "Cache-Control": CACHE_IMMUTABLE, ...CORS },
+        });
+      }
+      // 没有缩略图（比如还没跑 make_thumbs.py）：回退到原封面，至少图片能显示
+      const cover = getCover(shortId);
+      if (cover) {
+        return new Response(cover, {
+          headers: { "Content-Type": "image/png", "Cache-Control": CACHE_IMMUTABLE, ...CORS },
+        });
+      }
+      return new Response("Not found", { status: 404 });
     }
 
     if (req.method === "GET" && path.startsWith("/covers/")) {

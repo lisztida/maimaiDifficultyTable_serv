@@ -8,6 +8,7 @@
     "dev": "bun --watch server.ts",
     "start": "bun server.ts",
     "seed": "bun seed.ts",
-    "import": "python import.py"
+    "import": "python import.py",
+    "thumbs": "python make_thumbs.py"
   }
 }

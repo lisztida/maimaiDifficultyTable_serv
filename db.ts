@@ -58,6 +58,14 @@ export function getCover(shortId: string): Uint8Array | null {
   return row ? row.data : null;
 }
 
+const getThumbStmt = db.query("SELECT data FROM thumbs WHERE shortId = ?");
+
+/** 封面缩略图（WebP，由 make_thumbs.py 生成）；老数据没有时返回 null */
+export function getThumb(shortId: string): Uint8Array | null {
+  const row = getThumbStmt.get(shortId) as { data: Uint8Array } | undefined;
+  return row ? row.data : null;
+}
+
 // ---- 默认特殊等级（葱、盒子 ...）：与歌曲数据一样存放在 SQLite 中 ----
 
 export interface SpecialTier {

@@ -25,3 +25,9 @@ CREATE TABLE IF NOT EXISTS special_tiers (
   ord   INTEGER NOT NULL DEFAULT 0,
   data  BLOB NOT NULL
 );
+
+-- 缩略图：封面原图太大（平均约 600KB），前端列表用小图（由 make_thumbs.py 生成，WebP 300×300）
+CREATE TABLE IF NOT EXISTS thumbs (
+  shortId TEXT PRIMARY KEY,
+  data    BLOB NOT NULL
+);

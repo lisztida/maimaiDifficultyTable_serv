@@ -11,8 +11,9 @@
 code/serv/
 ├── server.ts           # HTTP 服务（默认端口 3001）
 ├── db.ts               # SQLite 查询封装
-├── schema.sql          # 表结构：songs / covers / special_tiers
+├── schema.sql          # 表结构：songs / covers / special_tiers / thumbs
 ├── import.py           # ★ 数据解析脚本：resource 版本包 + servPlan 图片 → data/songs.db
+├── make_thumbs.py      # ★ 封面缩略图（thumbs 表，WebP 300×300）；import.py 会自动调用
 ├── generate_table.py   # ★ 难度表图片生成脚本（/api/generate-table 调用，也可单独运行）
 ├── seed.ts / seed.sql  # 测试数据（仅当数据库为空时 bun run seed 才填充）
 ├── assets/             # 运行期资源（bg1.png、字体）：不进 git，见 assets/README.md
@@ -25,7 +26,7 @@ code/serv/
 - [Bun](https://bun.sh/)（在 Bun 1.4.2 上验证）
 - Python 3：
   - `import.py` 只用标准库（`sqlite3`、`zipfile` 等），无需额外安装；
-  - `generate_table.py` 需要 **Pillow**：`pip install Pillow`；
+  - `generate_table.py` 与 `make_thumbs.py` 需要 **Pillow**：`pip install Pillow`；
   - `bun run import` 调用的是 PATH 上的 `python`，也可以直接 `python import.py`。
 - 字体：需要 Windows 的微软雅黑 / Arial；若安装了 **华康勘亭流 W9**、**华康 POP2 体 W9**（位于 `%LOCALAPPDATA%\Microsoft\Windows\Fonts`）会优先使用，缺失时自动回退。
   生产（Linux）环境可以把字体放进 `assets/fonts/`（或设 `FONTS_DIR`），查找顺序见 `assets/README.md`；
@@ -106,6 +107,22 @@ python generate_table.py --input tiers.json --output table.png
 脚本依赖：背景图（`TABLE_BG` → `assets/bg1.png` → `../../servPlan/bg1.png`）、`data/songs.db`、
 以及字体（`FONTS_DIR` → `assets/fonts/` → Windows 字体目录 → `/usr/share/fonts` 等）。
 
+## 封面缩略图（make_thumbs.py）
+
+封面原图较大（317 张共 186MB，平均 602KB），但前端卡片只显示 72~150px。`make_thumbs.py` 会为
+`covers` 表里的每张封面生成 **WebP 300×300** 缩略图（平均约 17~22KB），写入 `thumbs` 表：
+
+```powershell
+cd code\serv
+python make_thumbs.py      # 或： bun run thumbs
+```
+
+- `import.py` 跑完会自动尝试调用它（有 Pillow 时）；老数据库可单独运行一次；
+- `/api/songs`、`/api/songs/:id` 返回的 `bg` 指向 `/thumbs/<shortId>.webp`；
+- `/thumbs/*` 没有对应缩略图时会自动回退到原封面（`/covers/*`），不会 404；
+- `/covers/:shortId.png` 仍保留原图（如以后需要大图）；`generate_table.py` 用原图不受影响；
+- 317 张 → 186MB 降到约 6.7MB，前端首屏从约 70MB 降到约 2MB。
+
 ## API
 
 | 方法 | 路径 | 说明 |
@@ -115,6 +132,7 @@ python generate_table.py --input tiers.json --output table.png
 | GET | `/api/songs/:id` | 单条歌曲 |
 | GET | `/api/special-tiers` | 默认特殊等级列表（`id`、`name`、`image` data URL） |
 | GET | `/covers/:shortId.png` | 歌曲封面图 |
+| GET | `/thumbs/:shortId.webp` | 歌曲封面缩略图（WebP 300×300；`/api/songs` 返回的 `bg` 就指向它） |
 | GET | `/special-tiers/:id.png` | 默认特殊等级图片 |
 | POST | `/api/generate-table` | 生成难度表图片（body 含 `tiers`、`title`、`addDescription`、`maker`），返回 PNG |
 
@@ -147,8 +165,8 @@ python generate_table.py --input tiers.json --output table.png
 - 全局并发上限（默认 1），超出排队（最多 8 个），排队满返回 `429`；
 - 异步 `Bun.spawn` 调用 `generate_table.py`，单次超时 45s → `504`；**不会阻塞其它接口**；
 - 错误信息只返回简短 `error` / 截断的 stderr；
-- 只读接口带缓存头：`/covers/*`、`/special-tiers/*` 为 `public, max-age=2592000, immutable`，
-  `/api/songs`、`/api/special-tiers` 为 `public, max-age=300`，生成结果 `no-store`。
+- 只读接口带缓存头：`/covers/*`、`/thumbs/*`、`/special-tiers/*` 为 `public, max-age=2592000, immutable`，
+`/api/songs`、`/api/special-tiers` 为 `public, max-age=300`，生成结果 `no-store`。
 
 ## 不进 git 的文件
 

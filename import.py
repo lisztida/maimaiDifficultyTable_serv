@@ -48,6 +48,11 @@ CREATE TABLE IF NOT EXISTS special_tiers (
   ord   INTEGER NOT NULL DEFAULT 0,
   data  BLOB NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS thumbs (
+  shortId TEXT PRIMARY KEY,
+  data    BLOB NOT NULL
+);
 """
 
 
@@ -206,6 +211,15 @@ def main():
     print(f"\n共解析出 {len(records)} 条谱面记录（跳过 {skipped} 个异常条目），封面 {covers_count} 张")
     print(f"特殊等级 {special_count} 个")
     print(f"数据库已更新：{DB_PATH}")
+
+    # 生成封面缩略图（thumbs 表）；需要 Pillow。没有 Pillow 就跳过，之后可单独跑 make_thumbs.py
+    try:
+        import make_thumbs
+
+        make_thumbs.main()
+    except Exception as exc:
+        print(f"[warn] 缩略图生成跳过：{exc}")
+        print("       安装 Pillow 后运行：python3 make_thumbs.py")
 
 
 if __name__ == "__main__":
