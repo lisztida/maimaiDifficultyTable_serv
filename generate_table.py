@@ -12,8 +12,23 @@ import sqlite3
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.path.join(ROOT, "data", "songs.db")
-BG_PATH = os.path.join(ROOT, "..", "..", "servPlan", "bg1.png")
+DB_PATH = os.environ.get("MAIMAI_DB") or os.path.join(ROOT, "data", "songs.db")
+
+
+def _resolve_bg_path() -> str:
+    """背景图：环境变量 TABLE_BG → 项目内 assets/bg1.png → 旧位置 ../../servPlan/bg1.png。"""
+    candidates = [
+        os.environ.get("TABLE_BG", "").strip(),
+        os.path.join(ROOT, "assets", "bg1.png"),
+        os.path.join(ROOT, "..", "..", "servPlan", "bg1.png"),
+    ]
+    for p in candidates:
+        if p and os.path.exists(p):
+            return p
+    return candidates[-1]
+
+
+BG_PATH = _resolve_bg_path()
 
 # ---- 固定画布（bg1 尺寸）----
 CANVAS_W = 2560
@@ -66,39 +81,110 @@ def has_big_number(label: str) -> bool:
     return any(float(n) > 10 for n in re.findall(r"\d+(?:\.\d+)?", label or ""))
 
 
-def find_font(size: int, cjk: bool = False, bold: bool = False):
-    def user_font(name: str) -> str:
-        d = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "Windows", "Fonts")
-        return os.path.join(d, name)
+# ---- 字体 ----
+# 查找顺序：环境变量 FONTS_DIR → 项目内 assets/fonts/ → Windows 字体目录
+#           → Linux/macOS 常见字体目录（Noto CJK、文泉驿、思源黑体 …）。
+# 华康勘亭流 W9 / 华康 POP2 体 W9 需自行确认授权后放进 assets/fonts；
+# 没有时自动回退到系统字体，程序仍可正常运行。
 
-    if cjk:
-        bold_candidates = [
-            user_font("华康勘亭流W9(P).TTF"),
-            r"C:\Windows\Fonts\msyhbd.ttc",
-            r"C:\Windows\Fonts\simhei.ttf",
-        ]
-        normal_candidates = [
-            user_font("华康勘亭流W9(P).TTF"),
-            r"C:\Windows\Fonts\msyh.ttc",
-            r"C:\Windows\Fonts\msyhbd.ttc",
-            r"C:\Windows\Fonts\simhei.ttf",
-            r"C:\Windows\Fonts\meiryo.ttc",
-        ]
-        candidates = bold_candidates + normal_candidates if bold else normal_candidates
-    else:
-        candidates = [
-            user_font("华康POP2体W9-GB.ttc"),
-            r"C:\Windows\Fonts\arialbd.ttf",
-            r"C:\Windows\Fonts\arial.ttf",
-            r"C:\Windows\Fonts\segoeuib.ttf",
-        ]
-    for p in candidates:
-        if os.path.exists(p):
-            try:
-                return ImageFont.truetype(p, size)
-            except Exception:
-                continue
-    return ImageFont.load_default()
+CJK_FONT_FILES = [
+    "华康勘亭流W9(P).TTF",
+    "msyh.ttc",
+    "msyhbd.ttc",
+    "simhei.ttf",
+    "meiryo.ttc",
+    # Linux / macOS 常见回退
+    "NotoSansCJK-Regular.ttc",
+    "NotoSansCJKsc-Regular.otf",
+    "NotoSansSC-Regular.otf",
+    "SourceHanSansCN-Regular.otf",
+    "wqy-microhei.ttc",
+    "wqy-zenhei.ttc",
+    "DejaVuSans.ttf",
+]
+CJK_BOLD_FONT_FILES = [
+    "华康勘亭流W9(P).TTF",
+    "msyhbd.ttc",
+    "simhei.ttf",
+] + CJK_FONT_FILES
+NUM_FONT_FILES = [
+    "华康POP2体W9-GB.ttc",
+    "arialbd.ttf",
+    "arial.ttf",
+    "segoeuib.ttf",
+    # Linux / macOS 常见回退
+    "DejaVuSans-Bold.ttf",
+    "LiberationSans-Bold.ttf",
+    "NotoSans-Bold.ttf",
+    "NotoSansCJK-Bold.ttc",
+]
+BADGE_FONT_FILES = [
+    "msyhbd.ttc",
+    "msyh.ttc",
+    "simhei.ttf",
+    "arialbd.ttf",
+    "DejaVuSans-Bold.ttf",
+    "NotoSansCJK-Bold.ttc",
+    "NotoSans-Bold.ttf",
+]
+
+_FONT_INDEX = None
+
+
+def _font_dirs():
+    dirs = []
+    env = os.environ.get("FONTS_DIR", "").strip()
+    if env:
+        dirs.append(env)
+    dirs.append(os.path.join(ROOT, "assets", "fonts"))
+    local = os.environ.get("LOCALAPPDATA", "").strip()
+    if local:
+        dirs.append(os.path.join(local, "Microsoft", "Windows", "Fonts"))
+    dirs.append(os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"))
+    dirs += [
+        "/usr/share/fonts",
+        "/usr/local/share/fonts",
+        os.path.expanduser("~/.local/share/fonts"),
+        os.path.expanduser("~/.fonts"),
+    ]
+    return [d for d in dirs if d and os.path.isdir(d)]
+
+
+def _font_index():
+    """扫描字体目录，建立 小写文件名 → 绝对路径 的索引（只扫一次）。"""
+    global _FONT_INDEX
+    if _FONT_INDEX is not None:
+        return _FONT_INDEX
+    index = {}
+    for d in _font_dirs():
+        try:
+            for base, _dirs, files in os.walk(d):
+                for f in files:
+                    if f.lower().endswith((".ttf", ".ttc", ".otf")):
+                        index.setdefault(f.lower(), os.path.join(base, f))
+        except OSError:
+            continue
+    _FONT_INDEX = index
+    return index
+
+
+def _load_font(names, size):
+    index = _font_index()
+    for name in names:
+        path = index.get(name.lower())
+        if not path:
+            continue
+        try:
+            return ImageFont.truetype(path, size)
+        except Exception:
+            continue
+    return None
+
+
+def find_font(size: int, cjk: bool = False, bold: bool = False):
+    names = (CJK_BOLD_FONT_FILES if bold else CJK_FONT_FILES) if cjk else NUM_FONT_FILES
+    font = _load_font(names, size)
+    return font if font is not None else ImageFont.load_default()
 
 
 def draw_line_segments(draw, cx, cy, segments, font):
@@ -122,10 +208,7 @@ def draw_type_badge(draw, x, y, S, typ):
     text = "SD" if is_sd else "DX"
     bg = BADGE_SD_BG if is_sd else BADGE_DX_BG
     fs = max(10, int(round(S * 0.14)))
-    try:
-        font = ImageFont.truetype(r"C:\Windows\Fonts\msyhbd.ttc", fs)
-    except Exception:
-        font = find_font(fs, cjk=True, bold=True)
+    font = _load_font(BADGE_FONT_FILES, fs) or find_font(fs, cjk=True, bold=True)
     tw = font.getlength(text)
     pad_x = max(3, int(round(S * 0.07)))
     pad_y = max(1, int(round(S * 0.02)))

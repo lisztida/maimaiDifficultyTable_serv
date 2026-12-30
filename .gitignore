@@ -5,3 +5,7 @@ data/
 *.db-shm
 __pycache__/
 *.pyc
+
+# 运行期资源（背景图 / 字体）——只保留说明文件
+assets/*
+!assets/README.md

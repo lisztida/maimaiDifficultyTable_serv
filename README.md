@@ -15,6 +15,7 @@ code/serv/
 ├── import.py           # ★ 数据解析脚本：resource 版本包 + servPlan 图片 → data/songs.db
 ├── generate_table.py   # ★ 难度表图片生成脚本（/api/generate-table 调用，也可单独运行）
 ├── seed.ts / seed.sql  # 测试数据（仅当数据库为空时 bun run seed 才填充）
+├── assets/             # 运行期资源（bg1.png、字体）：不进 git，见 assets/README.md
 ├── package.json
 └── data/songs.db       # 生成的数据文件（.gitignore 已忽略，约 190MB）
 ```
@@ -27,6 +28,8 @@ code/serv/
   - `generate_table.py` 需要 **Pillow**：`pip install Pillow`；
   - `bun run import` 调用的是 PATH 上的 `python`，也可以直接 `python import.py`。
 - 字体：需要 Windows 的微软雅黑 / Arial；若安装了 **华康勘亭流 W9**、**华康 POP2 体 W9**（位于 `%LOCALAPPDATA%\Microsoft\Windows\Fonts`）会优先使用，缺失时自动回退。
+  生产（Linux）环境可以把字体放进 `assets/fonts/`（或设 `FONTS_DIR`），查找顺序见 `assets/README.md`；
+  没有华康字体时会自动回退到系统字体（Noto Sans CJK / 文泉驿等）。
 
 ## 准备数据并运行解析脚本
 
@@ -100,7 +103,8 @@ python generate_table.py --input tiers.json --output table.png
 - `lvOverrides`：手动改过的定数（song id → 文本）。若传入值与数据库不同，则以传入值为准；含 `/` 的定数（如 `14.5/14.7`）后半部分会用补色绘制。
 - `addDescription`：是否绘制说明文字；`maker`：制表人（默认「雷人、牢达、DeepSeek」）。
 
-脚本依赖 `../../servPlan/bg1.png`、`data/songs.db` 以及本机的 Windows 字体。
+脚本依赖：背景图（`TABLE_BG` → `assets/bg1.png` → `../../servPlan/bg1.png`）、`data/songs.db`、
+以及字体（`FONTS_DIR` → `assets/fonts/` → Windows 字体目录 → `/usr/share/fonts` 等）。
 
 ## API
 
@@ -114,8 +118,41 @@ python generate_table.py --input tiers.json --output table.png
 | GET | `/special-tiers/:id.png` | 默认特殊等级图片 |
 | POST | `/api/generate-table` | 生成难度表图片（body 含 `tiers`、`title`、`addDescription`、`maker`），返回 PNG |
 
+## 环境变量（生产部署 / 调参用）
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `PORT` | `3001` | 监听端口 |
+| `HOST` | `127.0.0.1` | 监听地址（生产默认只监听本机，由 Caddy 反代对外；本地想直连可设 `0.0.0.0`） |
+| `ALLOWED_ORIGIN` | （空） | 同域部署不需要 CORS；要给别的域名跨域访问时才设置为前端域名 |
+| `PYTHON` | 自动探测 | 指定 Python 可执行文件（默认 Windows 试 `python`，Linux 试 `python3`） |
+| `MAIMAI_DB` | `data/songs.db` | 数据库路径 |
+| `TABLE_BG` | `assets/bg1.png` → `../../servPlan/bg1.png` | 背景图路径 |
+| `FONTS_DIR` | — | 额外字体目录（优先查找） |
+| `GEN_MAX_CONCURRENT` | `1` | 同时进行的生成任务数 |
+| `GEN_QUEUE_MAX` | `8` | 生成排队上限（超过直接 429） |
+| `GEN_TIMEOUT_MS` | `45000` | 单次生成超时（毫秒） |
+| `GEN_RATE_LIMIT` / `GEN_RATE_WINDOW_MS` | `5` / `60000` | 每个 IP 在窗口内可发起的生成请求数 |
+| `MAX_BODY_BYTES` | `4194304` | 生成请求体上限（4MB） |
+| `MAX_TIERS` / `MAX_IMAGES` | `60` / `600` | 单次生成的等级数 / 歌曲总数上限 |
+| `MAX_LABEL_IMAGE_CHARS` | `2097152` | 特殊等级 `labelImage` data URL 的长度上限 |
+
+> 生产部署（systemd + Caddy + Cloudflare）见 `onlinePlan/onlinePlan.md`。
+
+## `/api/generate-table` 的限制与防护
+
+- 请求体 ≤ 4MB；`tiers` ≤ 60 个、歌曲总数 ≤ 600；`images` 必须是存在的 song id；
+  `labelImage` 必须是 `data:image/...` 且长度 ≤ 2M 字符；`lvOverrides` 值 ≤ 16 字符；
+- 按 IP 限流（默认 5 次/分钟）→ 超限返回 `429` + `Retry-After`；
+- 全局并发上限（默认 1），超出排队（最多 8 个），排队满返回 `429`；
+- 异步 `Bun.spawn` 调用 `generate_table.py`，单次超时 45s → `504`；**不会阻塞其它接口**；
+- 错误信息只返回简短 `error` / 截断的 stderr；
+- 只读接口带缓存头：`/covers/*`、`/special-tiers/*` 为 `public, max-age=2592000, immutable`，
+  `/api/songs`、`/api/special-tiers` 为 `public, max-age=300`，生成结果 `no-store`。
+
 ## 不进 git 的文件
 
-`.gitignore` 已忽略：`data/`、`*.db`、`*.db-journal`、`*.db-wal`、`*.db-shm`、`__pycache__/`、`*.pyc`。
+`.gitignore` 已忽略：`data/`、`*.db`、`*.db-journal`、`*.db-wal`、`*.db-shm`、`__pycache__/`、`*.pyc`，
+以及 `assets/` 下除 `assets/README.md` 之外的文件（背景图 / 字体）。
 `resource/` 与 `servPlan/` 位于工作区根目录（仓库之外），同样不会被提交。
 测试数据 `seed.sql` 保留在仓库中，供 `bun run seed` 使用。
