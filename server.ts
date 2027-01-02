@@ -7,7 +7,16 @@
 
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import { countSongs, getCover, getSong, getSpecialTierImage, getThumb, listSongsPaged, listSpecialTiers } from "./db";
+import {
+  countSongs,
+  getCover,
+  getSong,
+  getSpecialTierImage,
+  getSpecialTierThumb,
+  getThumb,
+  listSongsPaged,
+  listSpecialTiers,
+} from "./db";
 import { seedIfEmpty } from "./seed";
 
 seedIfEmpty();
@@ -38,7 +47,7 @@ function json(data: unknown, status = 200, headers: Record<string, string> = {})
   });
 }
 
-// 前端卡片统一用缩略图（WebP 300×300，平均 ~17KB；原图平均 ~600KB）。
+// 前端卡片统一用缩略图（WebP 200×200，平均 ~10KB；原图平均 ~600KB）。
 // 原图接口 /covers/* 保留；缩略图由 make_thumbs.py 生成到 thumbs 表。
 function withThumbBg<T extends { shortId: string }>(song: T): T {
   return { ...song, bg: `/thumbs/${encodeURIComponent(song.shortId)}.webp` };
@@ -267,16 +276,15 @@ const server = Bun.serve({
       );
     }
 
-    // 默认特殊等级列表（名称 + 图片 data URL）
+    // 默认特殊等级列表：只返回 id / name / 图片 URL（不再内嵌 1MB base64）
+    // thumb 为 200px 缩略图（弹窗预览、等级标签用）；image 为原图（缩略图缺失时兜底）
     if (req.method === "GET" && path === "/api/special-tiers") {
-      const items = listSpecialTiers().map((t) => {
-        const data = getSpecialTierImage(t.id);
-        return {
-          id: t.id,
-          name: t.name,
-          image: data ? `data:image/png;base64,${Buffer.from(data).toString("base64")}` : null,
-        };
-      });
+      const items = listSpecialTiers().map((t) => ({
+        id: t.id,
+        name: t.name,
+        thumb: `/special-thumbs/${encodeURIComponent(t.id)}.webp`,
+        image: `/special-tiers/${encodeURIComponent(t.id)}.png`,
+      }));
       return json({ items }, 200, { "Cache-Control": CACHE_API });
     }
 
@@ -309,6 +317,24 @@ const server = Bun.serve({
     if (req.method === "GET" && path.startsWith("/covers/")) {
       const shortId = path.slice("/covers/".length).replace(/\.png$/i, "");
       const data = getCover(shortId);
+      if (data) {
+        return new Response(data, {
+          headers: { "Content-Type": "image/png", "Cache-Control": CACHE_IMMUTABLE, ...CORS },
+        });
+      }
+      return new Response("Not found", { status: 404 });
+    }
+
+    if (req.method === "GET" && path.startsWith("/special-thumbs/")) {
+      const id = decodeURIComponent(path.slice("/special-thumbs/".length)).replace(/\.(webp|png|jpe?g)$/i, "");
+      const thumb = getSpecialTierThumb(id);
+      if (thumb) {
+        return new Response(thumb, {
+          headers: { "Content-Type": "image/webp", "Cache-Control": CACHE_IMMUTABLE, ...CORS },
+        });
+      }
+      // 还没生成特殊等级缩略图：回退到原图
+      const data = getSpecialTierImage(id);
       if (data) {
         return new Response(data, {
           headers: { "Content-Type": "image/png", "Cache-Control": CACHE_IMMUTABLE, ...CORS },

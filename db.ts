@@ -85,3 +85,11 @@ export function getSpecialTierImage(id: string): Uint8Array | null {
   const row = getSpecialDataStmt.get(id) as { data: Uint8Array } | undefined;
   return row ? row.data : null;
 }
+
+const getSpecialThumbStmt = db.query("SELECT data FROM special_thumbs WHERE id = ?");
+
+/** 默认特殊等级缩略图（WebP，由 make_thumbs.py 生成）；没有时返回 null（调用方可回退原图） */
+export function getSpecialTierThumb(id: string): Uint8Array | null {
+  const row = getSpecialThumbStmt.get(id) as { data: Uint8Array } | undefined;
+  return row ? row.data : null;
+}

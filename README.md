@@ -13,7 +13,7 @@ code/serv/
 ├── db.ts               # SQLite 查询封装
 ├── schema.sql          # 表结构：songs / covers / special_tiers / thumbs
 ├── import.py           # ★ 数据解析脚本：resource 版本包 + servPlan 图片 → data/songs.db
-├── make_thumbs.py      # ★ 封面缩略图（thumbs 表，WebP 300×300）；import.py 会自动调用
+├── make_thumbs.py      # ★ 封面缩略图（thumbs 表，WebP 200×200）；import.py 会自动调用
 ├── generate_table.py   # ★ 难度表图片生成脚本（/api/generate-table 调用，也可单独运行）
 ├── seed.ts / seed.sql  # 测试数据（仅当数据库为空时 bun run seed 才填充）
 ├── assets/             # 运行期资源（bg1.png、字体）：不进 git，见 assets/README.md
@@ -107,10 +107,11 @@ python generate_table.py --input tiers.json --output table.png
 脚本依赖：背景图（`TABLE_BG` → `assets/bg1.png` → `../../servPlan/bg1.png`）、`data/songs.db`、
 以及字体（`FONTS_DIR` → `assets/fonts/` → Windows 字体目录 → `/usr/share/fonts` 等）。
 
-## 封面缩略图（make_thumbs.py）
+## 缩略图（make_thumbs.py）
 
 封面原图较大（317 张共 186MB，平均 602KB），但前端卡片只显示 72~150px。`make_thumbs.py` 会为
-`covers` 表里的每张封面生成 **WebP 300×300** 缩略图（平均约 17~22KB），写入 `thumbs` 表：
+`covers` 表里的每张封面生成 **WebP 200×200** 缩略图（平均约 10KB），写入 `thumbs` 表；
+同时为 `special_tiers` 的默认特殊等级图片生成缩略图（最大边 200px、保留 alpha 的 WebP），写入 `special_thumbs` 表：
 
 ```powershell
 cd code\serv
@@ -121,7 +122,10 @@ python make_thumbs.py      # 或： bun run thumbs
 - `/api/songs`、`/api/songs/:id` 返回的 `bg` 指向 `/thumbs/<shortId>.webp`；
 - `/thumbs/*` 没有对应缩略图时会自动回退到原封面（`/covers/*`），不会 404；
 - `/covers/:shortId.png` 仍保留原图（如以后需要大图）；`generate_table.py` 用原图不受影响；
-- 317 张 → 186MB 降到约 6.7MB，前端首屏从约 70MB 降到约 2MB。
+- 317 张 → 186MB 降到约 3MB；标准卡片每页 120 张 ≈ 1.15MB。
+- 特殊等级：6 张原图 792KB → 缩略图 15.5KB（逢板茜大头 787KB → 9KB）；`/api/special-tiers` 只返回
+  `id`/`name`/`thumb`/`image` URL（约 650 字节，不再内嵌 base64）；前端只在「打开特殊等级弹窗」
+  或「导入含特殊等级的 JSON」时才去取缩略图。
 
 ## API
 
@@ -130,10 +134,11 @@ python make_thumbs.py      # 或： bun run thumbs
 | GET | `/api/health` | 健康检查 |
 | GET | `/api/songs?page=&pageSize=` | 分页返回歌曲 |
 | GET | `/api/songs/:id` | 单条歌曲 |
-| GET | `/api/special-tiers` | 默认特殊等级列表（`id`、`name`、`image` data URL） |
+| GET | `/api/special-tiers` | 默认特殊等级列表（`id`、`name`、`thumb` 缩略图 URL、`image` 原图 URL） |
 | GET | `/covers/:shortId.png` | 歌曲封面图 |
-| GET | `/thumbs/:shortId.webp` | 歌曲封面缩略图（WebP 300×300；`/api/songs` 返回的 `bg` 就指向它） |
+| GET | `/thumbs/:shortId.webp` | 歌曲封面缩略图（WebP 200×200；`/api/songs` 返回的 `bg` 就指向它） |
 | GET | `/special-tiers/:id.png` | 默认特殊等级图片 |
+| GET | `/special-thumbs/:id.webp` | 默认特殊等级缩略图（WebP 最大边 200px，保留 alpha） |
 | POST | `/api/generate-table` | 生成难度表图片（body 含 `tiers`、`title`、`addDescription`、`maker`），返回 PNG |
 
 ## 环境变量（生产部署 / 调参用）
@@ -165,7 +170,7 @@ python make_thumbs.py      # 或： bun run thumbs
 - 全局并发上限（默认 1），超出排队（最多 8 个），排队满返回 `429`；
 - 异步 `Bun.spawn` 调用 `generate_table.py`，单次超时 45s → `504`；**不会阻塞其它接口**；
 - 错误信息只返回简短 `error` / 截断的 stderr；
-- 只读接口带缓存头：`/covers/*`、`/thumbs/*`、`/special-tiers/*` 为 `public, max-age=2592000, immutable`，
+- 只读接口带缓存头：`/covers/*`、`/thumbs/*`、`/special-tiers/*`、`/special-thumbs/*` 为 `public, max-age=2592000, immutable`，
 `/api/songs`、`/api/special-tiers` 为 `public, max-age=300`，生成结果 `no-store`。
 
 ## 不进 git 的文件

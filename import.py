@@ -53,6 +53,11 @@ CREATE TABLE IF NOT EXISTS thumbs (
   shortId TEXT PRIMARY KEY,
   data    BLOB NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS special_thumbs (
+  id   TEXT PRIMARY KEY,
+  data BLOB NOT NULL
+);
 """
 
 
